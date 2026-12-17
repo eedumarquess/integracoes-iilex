@@ -1,0 +1,105 @@
+# Fluxo de Processamento da API - Integração Acme/IILEX
+
+Este documento descreve o fluxo completo de processamento de um documento judicial capturado, desde o seu recebimento pela API até a integração final no sistema IILEX.
+
+## 1. Ponto de Entrada:
+
+*   **API Endpoint:** `POST /acme/test`
+    *   **Input:** Query Parameter `idDocumento` (string) - O ID único do documento a ser processado.
+    *   **Controlador:** `AcmeController`
+    *   **Ação:** Invoca `AcmeService.sendDocumentToIilex(idDocumento)`.
+*   **Tarefa Agendada:** `AcmeController.runAutomaticSenderInitial`
+    *   **Trigger:** Cron Job (atualmente `@Cron('*/30 * * * *')` - comentado).
+    *   **Ação:** Busca todos os documentos capturados via `databaseService.getInfoCapturedDocuments()` e chama `AcmeService.sendDocumentToIilex()` para cada um.
+
+## 2. Orquestração Principal (`AcmeService.sendDocumentToIilex`):
+
+*   **Passo 2.1: Obtenção do Documento**
+    *   **Ação:** Chama `getDocumentById(idDocumento)`.
+    *   **Lógica:** Busca informações do documento no banco de dados (`databaseService.getInfoCapturedDocuments()`) filtrando pelo `idDocumento`.
+    *   **Saída:** Objeto bruto do documento (`document`).
+
+*   **Passo 2.2: Parsing dos Dados**
+    *   **Ação:** Chama `parseDocumentData(document)`.
+    *   **Lógica:** Utiliza `ProcessoAdapter.fromJsonToProcessoJudicial` para converter o JSON do documento bruto em um objeto estruturado (`ProcessoJudicial`) e `PartesProcessuaisFactory.createPartes` para extrair as partes processuais.
+    *   **Saída:** `{ documentJudicial, partesProcessuais }`.
+
+*   **Passo 2.3: Validação Inicial**
+    *   **Ação:** Chama `validateDocument(documentJudicial, document.ID_DOCUMENTO)`.
+    *   **Lógica:**
+        *   Verifica a existência dos campos essenciais: `N_PROCESSO`, `AUTOR`, `REUPRINCIPAL`.
+        *   Valida o formato do `N_PROCESSO` usando `isValidNPU`.
+    *   **Ponto de Decisão:** Se a validação falhar, lança `BadRequestException` e o fluxo é interrompido.
+
+*   **Passo 2.4: Verificação de Tipo - Citação/Intimação**
+    *   **Lógica:** Verifica se `documentJudicial.TIPO_DOCUMENTO === 'CITAÇÃO/INTIMAÇÃO'`.
+    *   **Ponto de Decisão:**
+        *   **Se SIM:** Chama `handleCitacaoInDocument(document.ID_DOCUMENTO, documentJudicial)`, que por sua vez invoca `citacaoService.getCitacao()`. O fluxo principal é **encerrado** aqui para este documento, seguindo uma lógica específica para citações.
+        *   **Se NÃO:** Continua para a próxima etapa do fluxo principal.
+
+*   **Passo 2.5: Validação e Preparação para IILEX**
+    *   **Ação:** Chama `validateAndPrepareDocumentForIilex(documentJudicial, document.ID_DOCUMENTO)`.
+    *   **Lógica:**
+        *   Verifica campos obrigatórios adicionais com base no tipo de justiça (`documentJudicial.JUSTIÇA`) usando `verifyMissingFields`.
+        *   *Opcional:* Chama `verifyFieldsAndUpdate(documentJudicial)` para comparar os dados do documento com os existentes no IILEX (via `iilexService.queryModulesAndSubmodules`) e potencialmente atualizá-los (lógica de atualização ainda não ativa/completa).
+    *   **Ponto de Decisão:** Se a validação de campos obrigatórios falhar, lança `BadRequestException`.
+
+*   **Passo 2.6: Cadastro das Partes**
+    *   **Ação:** Chama `registerParties(documentJudicial, partesProcessuais)`.
+    *   **Lógica:** Itera sobre as partes (Autor, Réu, Advogado) e utiliza `cadastroService.handleCadastroPessoa` para buscar ou cadastrar cada parte no sistema de cadastro.
+    *   **Saída:** `{ autorCadastrado, reuCadastrado, advogadoCadastrado }` (objetos com IDs e informações das partes cadastradas/encontradas).
+
+*   **Passo 2.7: Atualização dos Dados do Documento Judicial**
+    *   **Ação:** Chama `updateDocumentJudicialData(documentJudicial, autorCadastrado, reuCadastrado, advogadoCadastrado)`.
+    *   **Lógica:** Atualiza o objeto `documentJudicial` com os IDs (`IDPESSOA1`, `IDPESSOA2`, `IDPESSOA3`) retornados pelo cadastro de partes.
+    *   **Saída:** Objeto `documentJudicial` atualizado.
+
+*   **Passo 2.8: Conversão de Valores para Padrão IILEX**
+    *   **Ação:** Chama `changeValuesToIilexAPI(documentJudicial)`.
+    *   **Lógica:**
+        *   Identifica campos que precisam ser convertidos para IDs do IILEX (`getIIlexFieldsToUpdate`).
+        *   Para cada campo: formata o valor (`formatFieldValue`), busca o ID correspondente no IILEX (`updateFieldInIilex` -> `requestIdForIilex` -> `iilexService.queryFieldsAndSettings`, com cache), e atualiza o campo no objeto `documentJudicial`.
+    *   **Saída:** Objeto `documentJudicial` com valores convertidos para IDs IILEX.
+
+*   **Passo 2.9: Preparação dos Parâmetros para IILEX**
+    *   **Ação:** Chama `prepareIilexParams(documentJudicial, autorCadastrado, reuCadastrado)`.
+    *   **Lógica:** Utiliza Factories (`PedidosFactory`, `PartesProcessuaisFactory`, `HistoricoFactory`) para montar os objetos de parâmetros (`params`, `paramsHistorico`, `paramsPartesProcessuais`) necessários para as chamadas de inserção no IILEX.
+    *   **Saída:** `{ params, paramsHistorico, paramsPartesProcessuais }`.
+
+*   **Passo 2.10: Inserção do Documento no IILEX**
+    *   **Ação:** Chama `insertDocumentIntoIilex(params)`.
+    *   **Lógica:** Invoca `iilexService.insertInModule` passando o módulo 'Processos' e os `params` preparados.
+    *   **Saída:** Resultado da inserção no IILEX (`insertIntoModule`), contendo o ID do novo processo.
+
+*   **Passo 2.11: Operações Pós-Inserção (Comentado)**
+    *   **Ação:** Chama `handlePostInsertOperations(...)`.
+    *   **Lógica (Não Ativa):**
+        *   Insere histórico (`iilexService.insertInModule` - Módulo 'Histórico').
+        *   Vincula partes ao processo (`iilexService.vincularParteComProcesso`).
+        *   Atualiza o status do documento no banco de dados original (`databaseService.updateDocumentStatus`).
+
+*   **Passo 2.12: Tratamento Específico - Justiça Trabalhista (Comentado)**
+    *   **Ação:** Chama `handleTrabalhistaProcess(...)` se `documentJudicial.JUSTIÇA === '3'`.
+    *   **Lógica (Não Ativa):**
+        *   Insere pedidos relacionados (`iilexService.insertInModule` - Módulo 'Pedidos').
+        *   Vincula pedidos ao processo (`iilexService.vincularPedidoComProcesso`).
+
+*   **Passo 2.13: Tratamento de Erros**
+    *   **Lógica:** Um bloco `try...catch` envolve a maior parte do fluxo (`2.3` a `2.12`). Em caso de erro, chama `handleError` (atualmente apenas loga) e relança a exceção (`InternalServerErrorException` ou a exceção original).
+
+## 3. Módulos Envolvidos e Responsabilidades:
+
+*   **`acme`:** Orquestração do fluxo, definição do endpoint API e tarefa agendada.
+*   **`database`:** Leitura dos dados iniciais do documento e (futuramente) atualização de status.
+*   **`cadastro`:** Gerenciamento (busca/criação) de Pessoas (partes processuais).
+*   **`iilex`:** Interface com a API do IILEX (consultas de configuração, inserção de processos, histórico, pedidos, vinculações, atualizações).
+*   **`citacao`:** Lógica específica para processamento de documentos do tipo "Citação/Intimação".
+*   **`utils`:** Contém adaptadores (conversão de dados), factories (criação de objetos complexos), funções de formatação e validação.
+
+## 4. Formatos de Dados:
+
+*   **Entrada API:** `idDocumento` (string).
+*   **Interno (Banco de Dados):** Objeto JSON contendo dados brutos do processo.
+*   **Interno (Processamento):** Interface `ProcessoJudicial`, objetos `partesProcessuais`, objetos de parâmetros formatados para a API IILEX.
+*   **Saída API (Sucesso):** Objeto JSON resultante da inserção no IILEX (e.g., `{ "id": "12345" }`).
+*   **Saída API (Erro):** Exceções (`BadRequestException`, `InternalServerErrorException`) com mensagens descritivas.

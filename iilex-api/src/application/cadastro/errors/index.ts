@@ -1,0 +1,9 @@
+export { IntegrationError } from './integration.error';
+export { InvalidInputError } from './invalid-input.error';
+export { InvalidParteTypeError } from './invalid-parte-type.error';
+export { InvalidProcessDataError } from './invalid-process-data.error';
+export { LawyerRegistrationFailedError } from './lawyer-registration-failed.error';
+export { MissingUFError } from './missing-uf.error';
+export { NoDefendantRegisteredError } from './no-defendant-registered.error';
+export { NoValidLawyersError } from './no-valid-lawyers.error';
+export { RegisterDefendantFailedError } from './register-defendant-failed.error';

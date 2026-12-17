@@ -1,0 +1,43 @@
+version: '3.8'
+
+services:
+  redis:
+    build:
+      context: .
+      dockerfile: scripts/Dockerfile.redis
+    ports:
+      - "9702:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - acme-network
+
+  iilex-orchestrator:
+    build:
+      context: .
+      dockerfile: scripts/Dockerfile
+    ports:
+      - "9701:9701"
+    environment:
+      - NODE_ENV=development
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PORT=9701
+      # Configurações IILEX
+      - DEV_IILEX_URL=https://homologacao.iilex.com.br/seu-tenant
+      - DEV_IILEX_USERNAME=api.usuario
+      - DEV_IILEX_PASSWORD=${DEV_IILEX_PASSWORD}
+    depends_on:
+      - redis
+    networks:
+      - acme-network
+    volumes:
+      - .:/app
+      - /app/node_modules
+
+volumes:
+  redis_data:
+
+networks:
+  acme-network:
+    driver: bridge 

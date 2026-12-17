@@ -1,0 +1,113 @@
+{
+	"info": {
+		"_postman_id": "iilex-orchestrator-api",
+		"name": "Acme Orchestrator API",
+		"description": "API para automação de cadastro de citações judiciais e criação de processos vinculados",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "Citações",
+			"item": [
+				{
+					"name": "Criar Citação",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"processoId\": \"123456\",\n  \"dataRecebimento\": \"2024-01-15T10:30:00Z\",\n  \"formaRecebimento\": \"CARTORIO\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{base_url}}/citacao",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"citacao"
+							]
+						},
+						"description": "Cadastra uma nova citação judicial. Se o processo não existir, a citação fica pendente até que o processo seja criado."
+					},
+					"response": []
+				}
+			],
+			"description": "Endpoints relacionados ao cadastro de citações judiciais"
+		},
+		{
+			"name": "Processos Vinculados",
+			"item": [
+				{
+					"name": "Criar Processo Vinculado",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"processoOriginalId\": \"123456\",\n  \"novoProcessoId\": \"789012\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{base_url}}/processo-vinculado",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"processo-vinculado"
+							]
+						},
+						"description": "Cria um vínculo entre dois processos. Se o processo original não existir, o vínculo fica pendente até que o processo seja criado."
+					},
+					"response": []
+				}
+			],
+			"description": "Endpoints relacionados à criação de vínculos entre processos"
+		}
+	],
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost:3000",
+			"type": "string"
+		}
+	]
+} 

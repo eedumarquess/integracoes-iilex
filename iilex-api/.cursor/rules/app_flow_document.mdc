@@ -1,0 +1,137 @@
+# Application Flow Documentation: Acme IILEX Integration
+
+## 1. Introduction
+
+This document outlines the application flow for the Acme IILEX Integration system. Built with NestJS, this application serves as a middleware orchestrating data flow between internal databases and external legal systems like IILEX, Kurier, and Manager. Its primary purpose is to automate the registration and processing of legal documents, citations, and associated parties (authors, defendants, lawyers).
+
+The application follows a modular architecture, with distinct modules responsible for specific functionalities like interacting with the IILEX API, managing user/party registrations (`cadastro`), handling citations (`citacao`), and orchestrating the main document processing logic (`acme`).
+
+## 2. Core Components & Setup
+
+*   **Entry Point (`main.ts`):**
+    *   Bootstraps the NestJS application using `AppModule`.
+    *   Loads environment variables using `dotenv`.
+    *   Configures essential middleware: enables CORS and applies a global `HttpExceptionFilter` for standardized error handling.
+    *   Starts the application listener on the port specified by the `PORT` environment variable.
+*   **Root Module (`app.module.ts`):**
+    *   Integrates core NestJS modules:
+        *   `ConfigModule`: For managing application configuration (loaded from `src/config/configuration.ts`).
+        *   `TypeOrmModule`: Configured asynchronously to connect to an Oracle database using settings from `ConfigService`. It automatically discovers entity files.
+        *   `ScheduleModule`: Enables task scheduling using decorators (`@Cron`).
+    *   Imports all feature modules (`IilexModule`, `AcmeModule`, `CadastroModule`, `CitacaoModule`) and the `DatabaseModule`.
+    *   Declares the root `AppController` and `AppService` (currently minimal).
+*   **Database Module (`database.module.ts`, `database.service.ts`):**
+    *   Provides the `DatabaseService`, which likely contains methods for interacting with the configured Oracle database (e.g., fetching documents, updating process statuses). Used by `CitacaoService` and `AcmeService`.
+*   **Config Module (`config/configuration.ts`):**
+    *   Defines and loads application configuration, including API endpoints and credentials for external services (IILEX, Manager, Kurier). Accessed via `ConfigService`.
+*   **Utilities (`src/utils/`):**
+    *   Contains various helper functions, data factories (e.g., `PessoaFactory`, `PartesProcessuaisFactory`), data adapters (`ProcessoAdapter`), constants, interfaces (`ProcessoJudicial`), enums, and custom filters (`HttpExceptionFilter`). These support data formatting, validation, transformation, and interaction logic across different modules.
+
+## 3. Module Flows
+
+### 3.1. IILEX Module (`iilex.module.ts`, `iilex.service.ts`)
+
+*   **Purpose:** Provides a dedicated service (`IilexService`) acting as an abstraction layer for all interactions with the external IILEX API. It does not expose any controllers directly.
+*   **Key Functionalities (`IilexService`):**
+    *   Handles authentication (Basic Auth) for all IILEX requests.
+    *   **Querying:** Fetches module lists, module configurations (fields/settings), specific data records (e.g., checking if a process exists), process movement types, and publications.
+    *   **Insertion/Updating:** Inserts data into various IILEX modules (e.g., 'Cadastro', 'Judicial', 'Pedidos'), updates existing process records, adds history entries (`sendHistorico`), uploads associated documents (`sendDocument`), links parties to processes (`sendPartesProcessuais`), and links related records (e.g., 'Pedidos' to 'Judicial').
+    *   **File Handling:** Manages uploading documents to IILEX, including handling network paths and temporary file creation/deletion.
+*   **Usage:** Used extensively by `CadastroService`, `CitacaoService`, and `AcmeService` to interact with the IILEX system.
+
+### 3.2. Cadastro Module (`cadastro.module.ts`, `cadastro.service.ts`)
+
+*   **Purpose:** Manages the registration of individuals (authors, defendants, lawyers) involved in legal processes within the IILEX system. It does not expose controllers and is likely used internally.
+*   **Flow (`CadastroService`):**
+    1.  Receives process data (`ProcessoJudicial`) and the type of party ('autor', 'reu', 'advogado').
+    2.  Extracts and validates party information (name, document number, OAB).
+    3.  Determines person type (Physical, Juridical, Lawyer).
+    4.  Uses `IilexService` to query IILEX (Module 15) to check if the person already exists based on document number or name.
+    5.  If the person exists, retrieves their ID.
+    6.  If the person does *not* exist:
+        *   Uses `PessoaFactory` to create a structured data object.
+        *   Uses `IilexService` (`insertInModule` targeting 'Cadastro') to insert the new person record into IILEX.
+    7.  Returns the IILEX ID(s) of the registered/found person(s).
+*   **Usage:** Called by `AcmeService` during the main document processing flow to ensure all involved parties are registered in IILEX before the process itself is registered.
+
+### 3.3. Citacao Module (`citacao.controller.ts`, `citacao.module.ts`, `citacao.service.ts`)
+
+*   **Purpose:** Handles the workflow for processing legal citations (summons). It fetches citations from Kurier, sends them to Manager, and updates the corresponding process in IILEX.
+*   **Triggers:**
+    *   Scheduled tasks (`@Cron`, currently commented out in `CitacaoController`) for automatic processing.
+    *   A `POST /citacao/segundo` endpoint for manual triggering or potentially another scheduled process.
+*   **Flow (`CitacaoService`):**
+    1.  **Fetch from Kurier (`getCitacao`):**
+        *   Triggered for processes with status 'Não Capturado' (fetched via `DatabaseService`).
+        *   Authenticates with Kurier API.
+        *   Requests the citation document (Base64) from Kurier using the process number.
+        *   Updates local status via `DatabaseService`.
+        *   If successful, proceeds to send the document to Manager.
+    2.  **Send to Manager (`sendToManager`):**
+        *   Authenticates with Manager API.
+        *   Formats the document data.
+        *   Sends the document via POST request to Manager.
+        *   If Manager confirms receipt ("OK"): Updates local status to 'Enviado Manager', logs transmission, and stores Manager's document ID locally (via `DatabaseService`).
+    3.  **Verify/Update in IILEX (`verifyIfIsInIilexandUpdate`):**
+        *   Triggered for processes with status 'Enviado Manager'.
+        *   Uses `IilexService` to check if the process exists in IILEX (Module 1).
+        *   If it exists:
+            *   Uses `IilexService` (`updateCurrentProcess`) to update the process record with citation details (e.g., date).
+            *   Uses `IilexService` (`sendHistorico`) to add a "Citação" history entry to the process in IILEX.
+            *   Updates local status to 'Concluído' (via `DatabaseService`).
+*   **Interactions:** Kurier API, Manager API, `DatabaseService`, `IilexService`, `ConfigService`.
+
+### 3.4. Acme Module (`acme.controller.ts`, `acme.module.ts`, `acme.service.ts`)
+
+*   **Purpose:** Acts as the central orchestrator for processing incoming legal documents (typically initial process registrations) and integrating them into IILEX.
+*   **Triggers:**
+    *   Scheduled task (`@Cron`, currently commented out in `AcmeController`) to process all captured documents.
+    *   `POST /acme/test` endpoint for manually triggering processing for a specific document ID.
+*   **Flow (`AcmeService.sendDocumentToIilex`):**
+    1.  **Fetch & Parse:** Retrieves document data from the local database (via `DatabaseService`) using the provided ID. Parses the `PROCESSOJUDICIAL` JSON string.
+    2.  **Validation:** Performs initial checks (e.g., valid NPU, essential fields present).
+    3.  **Citation Check:** If the document type is 'CITAÇÃO/INTIMAÇÃO', delegates processing to `CitacaoService.getCitacao` and exits this flow.
+    4.  **Party Registration:** Calls `CadastroService` (`cadastrarAutor`, `cadastrarReu`, `cadastrarAdvogado`) to register all involved parties in IILEX, obtaining their IILEX IDs.
+    5.  **Data Transformation (`changeValuesToIilexAPI`):** Converts human-readable field values (e.g., Justice Type, Class) into their corresponding IILEX system IDs by querying IILEX configurations via `IilexService` (`queryFieldsAndSettings`). Utilizes caching (`CacheModule`) to optimize configuration lookups.
+    6.  **IILEX Preparation:** Uses adapters/factories (`ProcessoAdapter`, `HistoricoProcessualFactory`, `PartesProcessuaisFactory`) to format the validated, transformed data into the specific payload structures required by the IILEX API for process insertion, history entries, and party linking.
+    7.  **IILEX Insertion:** Calls `IilexService` (`insertInModule` targeting 'Judicial') to insert the main process data into IILEX.
+    8.  **Post-Insertion (Partially Implemented/Commented Out):** Includes logic (currently inactive) to:
+        *   Add history entries via `IilexService.sendHistorico` (which also handles document upload).
+        *   Link parties via `IilexService.sendPartesProcessuais`.
+        *   Handle specific logic for labor cases ('Trabalhista'), potentially involving 'Pedidos' (Module 62) via `IilexService.vincularPedidoComProcesso` and `PedidosFactory`.
+    9. **Update Logic (`verifyFieldsAndUpdate` - Standalone):** Contains separate logic to compare incoming document data against an existing IILEX process and update differing fields using `IilexService.updateCurrentProcess`.
+*   **Interactions:** `DatabaseService`, `IilexService`, `CadastroService`, `CitacaoService`, `ConfigService`, `CacheManager`, various `Utils`.
+
+## 4. Key Data Flows
+
+*   **Initial Process Registration:**
+    1.  Document data is captured (mechanism not shown, likely stored in the local database).
+    2.  Triggered by `AcmeController` (scheduled or manual).
+    3.  `AcmeService` fetches the document.
+    4.  `AcmeService` calls `CadastroService` to register Author/Defendant/Lawyer in IILEX (via `IilexService`).
+    5.  `AcmeService` transforms data values into IILEX IDs (using `IilexService` config queries).
+    6.  `AcmeService` calls `IilexService` to insert the main process data into IILEX (Module 1).
+    7.  (Future/Commented) `AcmeService` calls `IilexService` to add history and link parties.
+*   **Citation Processing:**
+    1.  Citation data is captured (mechanism not shown, status tracked in local DB).
+    2.  Triggered by `CitacaoController` (scheduled or manual for 'Não Capturado' status).
+    3.  `CitacaoService` fetches the citation document from Kurier API.
+    4.  `CitacaoService` sends the document to the Manager API.
+    5.  Local status updated to 'Enviado Manager' (via `DatabaseService`).
+    6.  Triggered by `CitacaoController` (scheduled or manual for 'Enviado Manager' status).
+    7.  `CitacaoService` verifies process existence in IILEX (via `IilexService`).
+    8.  `CitacaoService` updates the process in IILEX and adds history (via `IilexService`).
+    9.  Local status updated to 'Concluído' (via `DatabaseService`).
+
+## 5. External Systems
+
+*   **IILEX:** The primary legal management system. Interacted with via its REST API for querying, inserting, updating data, and uploading documents.
+*   **Kurier:** An external source for fetching citation documents. Interacted with via its REST API.
+*   **Manager:** An external system where citation documents are sent/stored. Interacted with via its REST API.
+
+## 6. Database (Oracle)
+
+*   Used via `TypeOrmModule` and `DatabaseService`.
+*   Stores captured document data (including the detailed `PROCESSOJUDICIAL` JSON).
+*   Tracks the processing status of citations ('Não Capturado', 'Enviado Manager', 'Concluído').
+*   Stores intermediate data like Manager document IDs.

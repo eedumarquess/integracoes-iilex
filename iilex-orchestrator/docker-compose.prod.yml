@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "9702:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - acme-network
+    restart: unless-stopped
+
+  iilex-orchestrator:
+    build:
+      context: .
+      dockerfile: scripts/Dockerfile
+    ports:
+      - "9701:9701"
+    environment:
+      - NODE_ENV=development
+      - REDIS_HOST=redis
+      - REDIS_PORT=9702
+      - PORT=9701
+      - API_CADASTRO_URL=${API_CADASTRO_URL}
+      - IILEX_URL=${IILEX_URL}
+      - IILEX_USERNAME=${IILEX_USERNAME}
+      - IILEX_PASSWORD=${IILEX_PASSWORD}
+    depends_on:
+      - redis
+    networks:
+      - acme-network
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+
+networks:
+  acme-network:
+    driver: bridge 

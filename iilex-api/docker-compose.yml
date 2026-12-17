@@ -1,0 +1,12 @@
+version: '3'
+services:
+  app:
+    build: .
+    container_name: grupo-acme-iilex-automacao
+    ports:
+      - "9700:9700"
+    environment:
+      - ACME_ORCHESTRATOR_URL=http://iilex-orchestrator:9701
+    volumes:
+      - /Carga:/Carga
+      - /tmp:/tmp

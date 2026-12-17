@@ -1,0 +1,49 @@
+# CodeRabbit - Configuração para integracoes-iilex
+# https://docs.coderabbit.ai/reference/configuration
+
+language: pt-BR
+
+# Revisões
+reviews:
+  profile: assertive
+  high_level_summary: true
+  path_filters:
+    - iilex-api/**
+    - iilex-orchestrator/**
+    - "!**/node_modules/**"
+    - "!**/dist/**"
+    - "!**/*.lock"
+  path_instructions:
+    - path: "**/*.use-case.ts"
+      instructions: |
+        Use cases seguem Clean Architecture. Verifique injeção de dependências,
+        tratamento de erros e que regras de negócio estão no use case, não no gateway.
+    - path: "**/*.gateway.ts"
+      instructions: |
+        Gateways são adaptadores de infraestrutura. Verifique que não há lógica
+        de negócio e que erros externos são mapeados para erros de domínio.
+    - path: "**/*.controller.ts"
+      instructions: |
+        Controllers NestJS: validar DTOs, status HTTP adequados e que não
+        exponham detalhes internos em mensagens de erro.
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+  tools:
+    eslint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    hadolint:
+      enabled: true
+    yamllint:
+      enabled: true
+    trivy:
+      enabled: true
+  pre_merge_checks:
+    title:
+      mode: warning
+      requirements: "Título deve ser conciso e descritivo, idealmente com verbo no imperativo."
+    description:
+      mode: warning
